@@ -1,0 +1,24 @@
+{
+  "name": "jai-hanuman-fitness",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Jai Hanuman Fitness gym management platform - client, admin and server",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install && npm --prefix admin install",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "dev:admin": "npm --prefix admin run dev",
+    "lint": "npm --prefix server run lint && npm --prefix client run lint && npm --prefix admin run lint",
+    "typecheck": "npm --prefix server run typecheck && npm --prefix client run typecheck && npm --prefix admin run typecheck",
+    "test": "npm --prefix server run test && npm --prefix client run test && npm --prefix admin run test",
+    "build": "npm --prefix server run build && npm --prefix client run build && npm --prefix admin run build",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "prettier": "^3.9.10"
+  }
+}

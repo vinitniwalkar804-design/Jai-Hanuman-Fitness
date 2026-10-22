@@ -1,0 +1,69 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+.yarn/*
+
+# Build output
+dist/
+build/
+.output/
+.vercel/
+.next/
+*.tsbuildinfo
+
+# Environment files and secrets - NEVER COMMIT THESE
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.keystore
+service-account*.json
+secrets.json
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Test and coverage artefacts
+coverage/
+.nyc_output/
+playwright-report/
+test-results/
+blob-report/
+.playwright/
+
+# Local databases and uploaded data
+*.db
+*.sqlite
+*.sqlite3
+data/
+uploads/
+
+# Tool caches
+.cache/
+.vite/
+.eslintcache
+.stylelintcache
+.temp/
+tmp/
+*.local
+
+# Editor and OS files
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json.example
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Miscellaneous
+*.swp
+*.swo
