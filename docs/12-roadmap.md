@@ -1,8 +1,15 @@
 # 12 — Implementation Roadmap
 
-> **Phase status: Phase 0 (repository & tooling foundation) is complete; Phase 1 is next.**
-> No business feature has been started. Exit criteria are written so that completion is objective
-> and verifiable.
+> **Phase status: Phases 0-5 are delivered, along with the trainer management and scheduling
+> slice (Phase 5A).** This includes the foundation, authentication, catalogue/member profiles,
+> subscriptions, Razorpay test-mode checkout/payment verification, signed webhooks, reconciliation,
+> QR attendance and the authenticated `/api/v1/training` module with admin and client training UI.
+> Remaining Phase 4 items include refunds, invoices, policy-window enforcement and a scheduled
+> expiry/reminder job. Trainer branch-scoped member access, admin `/users` management, seeds and
+> public branch/trainer pages also remain pending. Attendance and training UI slices from Phases
+> 10-11 are delivered ahead of the remaining public/admin modules. Phase 7 chat and the delivered
+> notification workflows are implemented across all three packages; payment/membership automated
+> notification triggers and a dedicated socket-client test remain open.
 
 ---
 
@@ -16,6 +23,7 @@
 | 3 | Gym core domain (branches, plans, trainers, members) | `server/` | 2 |
 | 4 | Subscriptions & payments | `server/` | 3 + Razorpay |
 | 5 | Attendance & QR | `server/` | 4 |
+| 5A | Trainer management & scheduling | `server/`, `client/`, `admin/` | 3, 5 |
 | 6 | Content: exercises, workouts, media | `server/` | 3 + Cloudinary |
 | 7 | Notifications & realtime chat | `server/` | 2 + 3 |
 | 8 | Enquiries & lead pipeline | `server/` | 3 |
@@ -60,69 +68,113 @@ it. Phases 10–11 then build the frontends against a stable, tested API.
 
 ---
 
+> The client and admin application shells (routing, layout, design system and typed API client)
+> were delivered after Phase 0 as pre-work for Phases 10–11. They contain no business features and
+> do not change the phase status.
+
 ### Phase 1 — Server foundation
+
+**Status:** PARTIAL — the foundation required by auth is delivered; structured logging, branch scope,
+global/business limiters and test factories remain.
 
 **Goal:** a running Express service with config, database, middleware, and no features.
 
-**Work items**
-- `src/config/env.ts` — Zod-validated environment with production guard rails.
-- `src/config/database.ts` — Mongoose connection with retry/backoff.
+**Delivered (database foundation)**
+- `src/config/env.ts` — Zod-validated environment with a production `MONGODB_URI` guard.
+- `src/config/database.ts` — Mongoose connection lifecycle, sanitized errors and readiness ping.
+- `src/app.ts` + `src/index.ts` — liveness/readiness endpoints and graceful shutdown.
+- Models: `User`, `Branch`, `TrainerProfile`, `Member`, `GymSettings`.
+- `tests/support/mongo.ts` — isolated in-memory Mongo harness plus model and readiness tests.
+
+**Delivered with Phase 2**
+- Error envelope/`HttpError` handling, body validation, route-specific auth rate limiting,
+  `authenticate` and deny-by-default `authorize` middleware.
+- Validated request IDs, reject-based request sanitisation, `AuditLog` model/service and auth audit
+  events.
+- In-memory Mongo harness and auth/rate-limit/audit/unit tests.
+
+**Remaining work items**
 - `src/utils/logger.ts` — pino with secret redaction.
-- `src/middleware/requestId.ts`, `errorHandler.ts`, `notFound.ts`, `validate.ts`,
-  `rateLimit.ts`, `authenticate.ts`, `authorize.ts`, `branchScope.ts`.
-- `src/app.ts` + `src/index.ts` with graceful shutdown and `/api/v1/health`, `/health/ready`.
-- `src/models/auditlog.model.ts` (first model) + the audit service.
-- `tests/setup/` — in-memory Mongo harness, supertest app factory, factory helpers.
+- `branchScope.ts`; global and business-route limiters.
+- Privileged-mutation audit events and an audit-log read API.
+- Test factories for future service/API suites.
 
 **Exit criteria**
 - The server boots with a valid `.env` and refuses to boot without required secrets.
 - `/health` and `/health/ready` return 200 with a reachable database.
 - An invalid request body returns `VALIDATION_ERROR` with field details.
 - A route behind `authenticate` returns 401 without a token and 403 with the wrong role.
-- Global rate limiting returns 429 past the threshold.
+- Auth rate limiting returns 429 past the route threshold; global limiting remains pending.
 - Unit + integration tests pass; CI green.
 
 ---
 
 ### Phase 2 — Authentication & user domain
 
+**Status:** DELIVERED (core authentication). `/users` administration remains in Phase 3.
+
 **Goal:** members and staff can register, verify, log in, refresh, and recover.
 
-**Work items**
-- Models: `User`, `OtpRecord`, `RefreshToken`.
-- Services: `auth.service`, `otp.service`, `token.service`, `password.service`, `email.service`.
-- Integration: Brevo mailer (`MAIL_MODE=smtp|api|mock`).
-- Routes: the full `/auth` group from `04-api.md` §B.
-- Rate limiters: login, OTP, register, forgot/reset password.
-- `GET /auth/me` returns role + permission summary.
+**Delivered**
+- Models: `User` auth state, `OtpRecord`, `RefreshToken`, `PasswordResetToken`.
+- Services: `auth.service`, `otp.service`, mail adapters, password/token utilities.
+- Integration: Brevo transactional HTTP API plus an in-memory mock; no SMTP dependency.
+- Routes: register, verify/resend email, login, refresh, logout, logout-all, forgot/reset
+  password, get/update own profile, and an admin-only authorization diagnostic.
+- Rate limiting per IP and per hashed identity on auth routes; strict Zod schemas and a
+  reject-based sanitizer that block operator/prototype injection, role injection and unknown keys.
+- Auth audit events with request-ID correlation and hashed network identifiers.
+- Client auth UI: login, register, verify, forgot/reset, protected identity account and sign-out.
+- Admin auth UI: role-gated login, guarded routes, session label and sign-out.
+- Tests: utility, mail, limiter, sanitizer, audit and full auth HTTP integration suites, plus
+  client/admin auth component tests.
 
-**Exit criteria**
-- Register → OTP email (mock mode in CI) → verify → login → refresh → logout works end-to-end.
-- The account locks after 5 failed logins; the error message does not reveal whether the email exists.
-- A refresh token cannot be used twice (reuse detection revokes the family).
+**Deferred**
+- `POST /auth/change-password`, session listing/revocation, optional login OTP, phone verification.
+- Role/permission summary in `/auth/me` (the safe user includes the role; finer permissions are
+  not modelled yet).
+- `/users` admin CRUD (Phase 3).
+
+**Exit criteria — all met for implemented routes**
+- Register → verification email (mock mode in CI) → verify → login → refresh → logout works.
+- The account locks after 5 failed logins; errors do not reveal whether the email exists.
+- A refresh token cannot be used twice; reuse revokes the whole family.
 - `/forgot-password` returns an identical response for existing and non-existing emails.
-- An OTP works once, expires after 10 minutes, and is locked after 5 wrong attempts.
-- The authorization matrix test passes for the `/auth` and `/users` groups.
+- An email code works once, expires after 10 minutes, and locks after 5 wrong attempts.
+- Role authorization for the implemented protected route is covered by integration tests.
 
 ---
 
 ### Phase 3 — Gym core domain
 
+**Status: catalogue and admin member-profile slice delivered; member self-service/scope work pending.**
+
 **Goal:** branches, plans, trainers and members are manageable by admins.
 
-**Work items**
+**Delivered**
 - Models: `Branch`, `MembershipPlan`, `TrainerProfile`, `Member`.
-- Services + routes for the branch, plan, trainer and member groups.
-- Admin user management (`/users`) — create staff, change role, deactivate.
-- Branch-scope derivation: admins may be global or scoped; trainers are always scoped.
+- Services + routes for branch, plan, trainer and member admin management, plus public
+  branch/plan reads.
+- Admin branch/plan/trainer/member screens and public plan pricing.
+- Member creation attaches an existing eligible verified user; member-code generation, profile
+  updates, status changes, search/filter and audit events are covered by integration tests.
+- Catalogue validation, pagination/search, slug uniqueness and branch validation.
+
+**Pending**
+- Member self-service profile routes and trainer branch-scoped member reads.
+- Admin user management (`/users`) - create staff, change role, deactivate.
+- Branch-scope derivation for member/trainer data; current routes are admin-only.
+- Trainer account provisioning/invitation workflow.
 - Seed script with fake data for local development.
+- Public branch and trainer profile pages.
 
 **Exit criteria**
-- An admin can create a branch, a plan, a trainer and a member via the API.
+- An admin can create a branch, a plan, a trainer and a member via the API. **Delivered for an
+  existing eligible member account.**
 - A trainer can list members only from their assigned branches (verified by integration test).
 - A member can read and update only their own profile; other members' records return 403/404.
 - `role` cannot be changed by a member or by a non-admin.
-- Soft-delete guards work (a plan with active subscriptions cannot be deleted).
+- Deactivation guards work; no catalogue or member delete endpoint exists yet.
 
 ---
 
@@ -130,12 +182,22 @@ it. Phases 10–11 then build the frontends against a stable, tested API.
 
 **Goal:** a member can pay for a plan and become active; an admin can manage subscriptions.
 
+**Status:** checkout slice delivered (member billing, admin subscription management, idempotent
+orders, signature verification and signed webhooks). The capture state machine now flags
+captured-but-unapplicable payments as `reconciliation_required` with an admin reconciliation
+workflow, and the webhook route is rate-limited, body-size-capped and has bounded invalid-signature
+auditing. Refunds, invoices, cancellation/refund policy enforcement and a scheduled expiry/reminder
+job remain open.
+
 **Work items**
 - Models: `Subscription`, `Payment`.
-- Services: `subscription.service`, `payment.service`, `razorpay.service`.
-- Routes: `/subscriptions`, `/payments`, `/webhooks/razorpay`.
+- Services: `subscription.service`, `payment.service`; Razorpay HTTP helpers in
+  `integrations/razorpay`.
+- Routes: `/subscriptions`, `/payments`, `/payments/reconciliation[/run]`, `/webhooks/razorpay`.
 - `Idempotency-Key` support on order creation.
 - Webhook handler using the **raw** body for signature verification.
+- Shared capture state machine (verify + webhook) with `reconciliation_required` handling.
+- Admin reconciliation report + idempotent safe-repair run (audit-logged).
 - Expiry job: mark subscriptions expired, queue renewal reminders.
 - Admin manual activation (audit-logged).
 
@@ -145,11 +207,16 @@ it. Phases 10–11 then build the frontends against a stable, tested API.
 - The server-side amount check rejects a payment whose amount differs from the plan price.
 - Replaying the same `Idempotency-Key` returns the original order, not a new one.
 - A duplicate webhook event does not create a second payment.
+- A capture that cannot be applied (subscription cancelled mid-checkout) is flagged
+  `reconciliation_required` and the reconciliation run resolves it idempotently once the
+  subscription is active again.
 - The expiry job marks a subscription expired exactly on its end date.
 
 ---
 
 ### Phase 5 — Attendance & QR
+
+**Status:** DELIVERED and covered by automated tests.
 
 **Goal:** QR check-in works end-to-end and cannot be duplicated or forged.
 
@@ -157,7 +224,7 @@ it. Phases 10–11 then build the frontends against a stable, tested API.
 - Models: `Attendance`, `QrToken`.
 - Services: `qr.service`, `attendance.service`.
 - Routes: `/attendance` (member, trainer, admin groups).
-- Unique partial index + MongoDB transaction for the check-in insert.
+- Atomic token claim + unique partial index for the check-in insert (no multi-document transaction).
 - Business-day computation in IST (`server/src/utils/date.util.ts`).
 
 **Exit criteria**
@@ -168,6 +235,42 @@ it. Phases 10–11 then build the frontends against a stable, tested API.
 - A member with a suspended account cannot check in.
 - A trainer can only scan for their assigned branch.
 - Manual check-in writes an `AuditLog` entry.
+
+---
+
+### Phase 5A — Trainer management and scheduling
+
+**Status:** DELIVERED across the server, member client and admin console; covered by automated tests.
+
+**Goal:** members can find a trainer, receive an assignment and book/reschedule sessions; staff can
+maintain availability, assignments and the daily schedule.
+
+**Delivered**
+- Models: `TrainerAvailability`, `TrainerAssignment` and `TrainingSession`, with a unique partial
+  index for one active assignment per member and unique multikey busy-minute indexes for slot
+  conflicts.
+- Routes under `/api/v1/training`: authenticated trainer directory/detail, availability/slots,
+  assignments and sessions (status transitions and reschedule). Trainers are limited to their own
+  profile/schedule; members may only read their own records.
+- Rules: active trainer (active profile/user, verified email, at least one active branch); active
+  member/user with an unexpired active subscription at the matching profile/subscription branch;
+  one active assignment per member; 60-minute lead time; 60-day horizon; role-restricted status
+  transitions; member reschedule resets to `requested`.
+- Admin screens at `/training/availability`, `/training/assignments` and `/training/schedule`, with
+  sidebar entries: weekly/exception editor and slot preview, assignment create/end/history, session
+  booking/status/reschedule and daily schedule.
+- Client screens at `/training` (`RequireAuth`) and `/trainer` (`RequireTrainer`), with `SiteHeader`
+  links.
+- Audit actions: `trainer.availability_updated`, `training.assignment_created`,
+  `training.assignment_ended`, `training.session_requested`, `training.session_created`,
+  `training.session_confirmed`, `training.session_cancelled`, `training.session_completed`,
+  `training.session_missed` and `training.session_rescheduled`.
+
+**Exit criteria**
+- `server/tests/integration/training.integration.test.ts`: 4 passing tests covering the booking
+  lifecycle, assignment enforcement, member-forbidden availability writes, overlapping-slot
+  rejection, cancellation and reschedule history/audit.
+- Client and admin typechecks pass.
 
 ---
 
@@ -193,23 +296,37 @@ it. Phases 10–11 then build the frontends against a stable, tested API.
 
 ### Phase 7 — Notifications & realtime chat
 
+**Status:** chat delivery, notification centre and the assignment/session/chat notification triggers
+are delivered; automated payment/membership/enquiry/workout triggers and a dedicated socket-client
+authorization test remain.
+
 **Goal:** members can talk to their trainer in real time and receive notifications.
 
-**Work items**
-- Models: `Notification`, `ChatRoom`, `ChatMessage`.
-- Socket.IO server: handshake auth, room authorization, event catalogue.
-- Routes: `/notifications`, `/chat`.
-- Notification triggers: payment captured, membership expiring/expired, enquiry received,
-  workout assigned.
-- Admin broadcast endpoint (targeted by role / branch / member list).
+**Delivered**
+- Models: `Notification`, `Conversation`, `Message`.
+- Socket.IO gateway attached to the existing HTTP server: access-token handshake with per-event
+  revalidation, `user`/`conversation` rooms, per-event participant checks, archived history access,
+  presence, typing, unread-count events and user-scoped notification delivery.
+- Routes: `/api/v1/notifications` (list, unread count, mark one/all read) and `/api/v1/chat`
+  (conversation create/get/list, message history/send/read).
+- Notification triggers: chat message, trainer assignment created/ended, and training session
+  requested/confirmed/cancelled/rescheduled; existing mail adapter sends are non-fatal and deduped.
+- UI: member/trainer `/messages` and `/notifications`, admin `/notifications` (no admin chat access).
+
+**Remaining work items**
+- Scheduled membership expiry/reminder job and payment/enquiry/workout notification triggers.
+- Dedicated real socket-client test for handshake rejection and foreign-room access.
+- Horizontal scale path (Redis adapter and shared limiter store).
 
 **Exit criteria**
-- Two authenticated clients in the same room exchange messages in real time.
-- An unauthenticated socket connection is rejected.
-- A user cannot join or post into a room they are not a participant of.
-- Messages persist and survive a page reload; the HTTP fallback path also works.
-- Sending 21 messages in 10 seconds is rate-limited.
-- A payment-captured event creates a notification visible to the member.
+- Only a current assignment can create a conversation; ending it archives history and blocks further
+  REST/socket chat writes while preserving audit history.
+- A message is persisted before `message:new`; replays of the same `clientMessageId` do not duplicate it.
+- Unauthenticated sockets are rejected and every socket event revalidates the authenticated
+  participant; admins cannot use chat endpoints.
+- Notifications are user-owned, deduplicated, visible in the SPA and delivered only to the owner's
+  room.
+- Chat REST/socket sends, typing, room membership and read-receipt events are rate-limited by configuration.
 
 ---
 
@@ -238,16 +355,18 @@ it. Phases 10–11 then build the frontends against a stable, tested API.
 
 **Work items**
 - Model: `GymSettings`.
-- Analytics aggregation service + `/analytics` routes.
-- CSV export service + `/reports/*.csv` routes (streaming, injection-safe).
+- Analytics aggregation service + admin-only `/api/v1/analytics/*` routes.
+- Bounded, injection-safe CSV exports at `/api/v1/analytics/reports/*.csv`.
+- Admin Reports & Analytics page with KPIs, charts, filters and downloads.
 - Audit log viewer route.
 - Settings CRUD with an audit entry on change.
 
 **Exit criteria**
-- Each analytics endpoint returns figures that match a seeded fixture exactly.
-- Trainer-scoped analytics never include another branch's numbers.
-- Each CSV export has the correct headers and row count, and a cell beginning with `=` is
-  neutralised.
+- Each analytics endpoint returns figures that match a seeded fixture exactly and rejects non-admin
+  callers.
+- Each CSV export has the correct headers and row count; cells beginning with formula prefixes,
+  tab or carriage return are neutralised.
+- Every CSV download writes a `report.exported` audit event without PII or invalid `entityId` data.
 - An admin settings change writes an `AuditLog` entry.
 
 ---
@@ -259,7 +378,7 @@ it. Phases 10–11 then build the frontends against a stable, tested API.
 **Work items**
 - Vite + React + Tailwind scaffold, routing, layouts, shared UI primitives.
 - Public pages (PUB-01 … PUB-16).
-- Auth screens: register, verify OTP, login, forgot/reset password.
+- Auth screens: register, verify OTP, login, forgot/reset password. **Delivered ahead in Phase 2.**
 - Member dashboard: membership card, renewal + checkout, payment history + invoice, QR screen
   (auto-refresh), attendance calendar + stats, workout plan viewer + logger, notifications,
   chat panel, BMI calculator, profile.
@@ -280,10 +399,12 @@ it. Phases 10–11 then build the frontends against a stable, tested API.
 **Goal:** the operational back office is complete.
 
 **Work items**
-- Vite + React + Tailwind scaffold, role-aware navigation and route guards.
+- Vite + React + Tailwind scaffold, role-aware navigation and route guards. **Auth scaffold,
+  login, guards and sign-out delivered ahead in Phase 2.**
 - Overview dashboard with KPI cards and charts.
 - Branches, plans, members, trainers, subscriptions, payments (+ refunds), attendance
   (roster, scan, manual), exercises, workouts, enquiries, notifications, audit, settings.
+- Trainer availability, assignment and schedule screens are already delivered in Phase 5A.
 - CSV download buttons wired to the report endpoints.
 - Trainer branch scoping reflected in the UI (options filtered, not just hidden).
 
@@ -322,10 +443,11 @@ it. Phases 10–11 then build the frontends against a stable, tested API.
 ## 3. Critical path
 
 ```
-Phase 0 → 1 → 2 → 3 → 4 → 5 → 6/7/8 → 9 → 10 → 11 → 12
+Phase 0 → 1 → 2 → 3 → 4 → 5 (+ 5A) → 6/7/8 → 9 → 10 → 11 → 12
 ```
 
 Phases 6, 7 and 8 can run in parallel after Phase 3 (they only need the User/Branch/Member domain).
+Phase 5A was delivered with its UI slices ahead of the remaining Phase 10/11 screens.
 
 **Minimum viable demo** (a member can join a gym and check in):
 `Phase 0 → 1 → 2 → 3 → 4 → 5` → then a thin member UI slice.

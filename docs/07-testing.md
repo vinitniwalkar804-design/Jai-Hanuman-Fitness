@@ -1,7 +1,22 @@
 # 07 — Testing Strategy
 
-> **Implementation status: no test exists yet.** This document defines the plan, tooling, and
-> quality gates. No pass/fail claims are made.
+> **Implementation status: Phases 2-5, trainer scheduling, chat/notifications, analytics/reporting
+> and Phase 10 final QA are implemented locally.** `server/tests/` covers health, readiness,
+> connection failure handling, schema validation, request sanitisation, request IDs, bounded rate
+> limiting, audit events, uniqueness constraints, model references, auth utilities, mail adapters,
+> the full HTTP auth flow, catalogue/member integration, subscription lifecycle, payment
+> order/verification/webhook security, signed-body webhook replay isolation, Razorpay HMAC helpers,
+> IST business-day helpers, QR attendance, bounded attendance statistics, the training lifecycle,
+> training concurrency/buffers/privacy, chat/notification delivery and analytics/CSV exports. Latest
+> full runs: server `22` files / `145` tests, client `11` files / `47` tests, admin `12` files /
+> `47` tests. Client/admin tests cover auth, session-expiry sync, billing auth/idempotency headers,
+> socket reconnect lifecycle, typed API clients, attendance, training, chat API helpers, admin
+> notification filtering and the Reports dashboard. Lint, typecheck, tests and builds pass in all
+> three packages; lint reports only existing React fast-refresh warnings in context modules. Admin
+> component tests use a `15_000` ms timeout because scanner/shell tests are slow in jsdom. Database
+> integration tests run against an isolated `mongodb-memory-server` instance, not Atlas. No
+> browser/E2E or hosted smoke test was performed in Phase 10. The rest of this document remains the
+> target plan for later phases.
 
 ---
 
@@ -69,12 +84,12 @@ Pure logic, no DB, no HTTP.
 | `utils/password.util` | Hash is not plaintext; bcrypt format; verify true/false; policy validator rejects weak passwords |
 | `utils/jwt.util` | Sign/verify round-trip; expired token rejected; wrong issuer/audience rejected; wrong secret rejected |
 | `utils/tokens.util` | CSPRNG token length and uniqueness |
-| `utils/csv.util` | CSV injection neutralisation; header mapping |
-| `utils/date.util` | IST business-day computation, month ranges, leap years |
-| `services/razorpay.service` | Signature verification against known vectors; tampered signature fails; amount/currency mismatch rejected |
+| `utils/csv.util` (delivered) | CSV injection neutralisation, quoting, CRLF rows and header mapping |
+| `utils/date.util` (delivered) | IST business-day computation around midnight, day boundaries, invalid keys and month/year rollover |
+| `unit/razorpay.test.ts` (delivered) | Payment and webhook HMAC generation; known vector; tampered signature fails; hex/buffer edge cases |
 | `services/otp.service` | Code generation format; attempt counting; expiry maths |
 | `services/attendance.service` | Pure business-day/eligibility rules (extracted from I/O) |
-| `services/subscription.service` | End-date computation from plan duration; cancellation-window calculation |
+| `services/subscription.service` | End-date computation from plan duration; pending/active/expired transitions via integration tests; cancellation-window calculation still planned |
 | `services/authorization.service` | Scope derivation and `canAccess` matrix |
 | `validators/*` | Valid/invalid fixtures per schema; `.strict()` rejects unknown keys |
 | `integrations/brevo` | Template rendering and variable substitution |
@@ -85,21 +100,29 @@ Real Express app + real Mongoose models on `mongodb-memory-server`.
 
 | Suite | Coverage |
 |-------|----------|
-| `auth.test.ts` | Register → verify OTP → login → refresh → logout; lockout after 5 failures; refresh rotation; reuse detection; forgot/reset password |
-| `authorization.test.ts` | **Role matrix**: for each protected route × {anonymous, member, trainer-other-branch, trainer-own-branch, admin} assert the expected status |
-| `branches-plans.test.ts` | CRUD, public subset exposure, soft-delete guards |
-| `members.test.ts` | Profile update allow-list, IDOR attempts, status changes, audit entries |
-| `subscriptions.test.ts` | Enrol → pending → active after verified payment; renew chain; cancel policy window |
-| `payments.test.ts` | Order creation idempotency; verify success/failure; refund caps; webhook signature verification; replayed webhook ignored |
-| `attendance.test.ts` | QR issue → scan → attendance created; double scan → 409; expired token rejected; inactive membership rejected; wrong branch rejected; manual mark audit |
+| `auth.integration.test.ts` | Register → verify code → login → refresh → logout; duplicate/weak/injected input; unverified/disabled accounts; lockout; refresh rotation and reuse; OTP expiry/attempts/single-use; forgot/reset expiry/reuse; role matrix; sensitive-field exclusion |
+| `audit-log.integration.test.ts` | Registration, verification, login success/failure, refresh-token reuse; correlation metadata; no OTP/token/password values persisted |
+| `authorization.test.ts` (planned) | Dedicated role matrix for every protected route × {anonymous, member, trainer-other-branch, trainer-own-branch, admin}. Current suites cover roles within each module. |
+| `catalog.integration.test.ts` | Branch/plan/trainer admin catalogue, public active reads, status changes, slug conflicts, branch validation and audit events |
+| `member.integration.test.ts` (delivered) | Admin create/list/search/filter, member-code generation and conflicts, profile update allow-list, status changes, linked-user eligibility, branch validation and audit entries. Member-owned/trainer-scoped routes remain planned. |
+| `payment.integration.test.ts` (delivered) | Enrol → pending → active after verified payment; renewal of expired subscriptions; member/admin cancellation; idempotent order creation and ownership-scoped replay; tampered/mismatched verification; captured replay; failed→captured retry; provider/amount/currency/order association checks; webhook signature, replay and payload validation; unsigned event-id headers cannot influence replay; payment serialization redaction |
+| `payment-reconciliation.integration.test.ts` (delivered) | Capture arriving after cancellation → `reconciliation_required` (money preserved, no access); resolving a flagged payment when the subscription is active again; idempotent reconciliation run; legitimately applied-then-cancelled memberships are not flagged; drifting orphan captures are flagged; admin-only report/run; invalid-signature audit records persist with a valid entity; oversized webhook body → 413; `statusHistory` recorded and secrets never exposed |
+| `attendance.integration.test.ts` (delivered) | QR issue/rotate/revoke without raw-token persistence; scan → attendance created; duplicate/daily-limit rejection with unconsumed token; expired/foreign/ineligible token rejection; pagination/filters/stats/duration; stats reject ranges over 366 days and use bounded aggregation summaries; audited correction with date recomputation |
+| `training.integration.test.ts` (delivered) | 7 tests: availability upsert → slot preview → assignment → session lifecycle; one-active-assignment enforcement and member-forbidden availability writes; overlapping-slot rejection; cancellation and reschedule history with audit events; ending an assignment cancels active sessions and releases trainer minutes; `bufferMinutes` is enforced; assignment history is restricted to member/assigned trainer/admin |
 | `exercises-workouts.test.ts` | Public search/filter; plan CRUD; assign to member; workout logging |
 | `enquiries.test.ts` | Public create + rate limit + honeypot; admin pipeline transitions; convert to member |
-| `notifications.test.ts` | List, unread count, mark read, broadcast targeting |
-| `chat-http.test.ts` | Room creation authorisation; message send; history pagination |
-| `socket.test.ts` | Connect with a valid token; reject without; reject joining a foreign room; message persisted then broadcast |
-| `analytics-reports.test.ts` | Aggregation outputs match seeded fixtures; CSV headers and row counts |
+| `chat.integration.test.ts` (delivered) | One conversation per assignment; member/trainer create-or-retrieve; admin denial; message idempotency; recipient chat notification; unread count; read receipts; notification ownership/mark-read; dedupe; archived conversations keep history with `status` filtering while blocking sends and read receipts after assignment end |
+| `notifications.test.ts` / `socket.test.ts` | Dedicated socket-client connection/room-authorization coverage remains planned; notification ownership and dedupe are covered by `chat.integration.test.ts` |
+| `analytics.integration.test.ts` (delivered) | 6 tests: admin-only access, preset/custom-range validation, overview/member/revenue aggregations, CSV headers/rows, formula-injection escaping and `report.exported` audit metadata |
 | `validation.test.ts` | Operator-injection payloads rejected; oversized payload rejected; unknown fields rejected |
 | `rate-limit.test.ts` | Thresholds produce 429; limiters reset between tests |
+
+Security middleware suites run the real app without a database:
+
+| Suite | Coverage |
+|-------|----------|
+| `tests/middleware/sanitize.test.ts` | `$`/dotted/prototype keys rejected in body and query; legitimate values pass; safe request IDs accepted and unsafe IDs replaced |
+| `tests/middleware/rate-limit.test.ts` | `429` envelope, `Retry-After`, bounded-store eviction, and per-user chat join/read event throttling; limiters have no cross-test shared state |
 
 ### 4.3 E2E (Phase 2) — `server/tests/e2e/` or a root `e2e/`
 
@@ -120,10 +143,18 @@ E2E runs against a **stubbed payment provider** in CI (never a live Razorpay ord
 | Target | Example |
 |--------|---------|
 | Shared UI primitives | Button/Input/Modal render, disabled and loading states, keyboard interaction |
-| Forms | Validation errors surface from Zod; submit disabled while invalid; error banner on API failure |
-| Route guards | Unauthenticated → redirect to login; wrong role → 403 page; trainer → admin route blocked |
-| Auth store | Login/logout, token refresh on 401, session restore on boot |
-| API client | Adds the bearer token, retries once after a 401+refresh, surfaces the error envelope |
+| Auth forms (implemented) | Client-side validation, password confirmation, API error banners, dev-code display, reset-completion redirect |
+| Route guards (implemented) | Client unauthenticated → login with return path; admin unauthenticated/non-admin → admin login; restoring state shows a neutral check |
+| Auth store (implemented) | Login/logout, in-memory access token, single-flight refresh on concurrent 401s, no refresh loops, session restore on boot, admin-role rejection, failed-refresh session-end notification |
+| API client (implemented) | Adds the bearer token, retries once after a 401+refresh, sends cookies with `credentials: include`, surfaces the error envelope; billing APIs send bearer auth and `Idempotency-Key` |
+| Attendance client (implemented) | Member QR API sends bearer auth; QR rotate/revoke, self check-in/check-out and history/stats requests are covered |
+| Attendance pages (implemented) | Member QR countdown, check-in/check-out, error/empty states; staff camera/manual scanner, permission-denied fallback and duplicate-frame guard |
+| Training clients/pages (typechecked) | Member `/training` and trainer `/trainer` pages plus admin availability/assignment/schedule screens call the `/api/v1/training` client; component tests remain planned |
+| Chat client (implemented) | `client/src/lib/chat.test.ts` covers conversation create/get, message history/send/read and notification API requests with bearer auth and error envelopes; `client/src/lib/socket.test.ts` covers reconnect refreshing auth without leaking socket refcounts |
+| Notifications (implemented) | `admin/src/lib/notifications.test.ts` covers unread count, list, mark-read and filtering out chat notifications from the admin centre; `admin/src/lib/auth.test.ts` covers failed-refresh session-end notification |
+| Reports (implemented) | `admin/src/pages/reports.test.tsx` covers KPI/chart/table rendering, branch filters, retryable errors and CSV download with active filters |
+| Admin attendance correction (implemented) | `admin/src/pages/attendance.test.tsx` uses the IST-labelled check-in field and verifies correction payload conversion |
+| Business forms/guards | Admin branch/plan/trainer/member, attendance, training, payments/subscriptions pagination and reports screens delivered; remaining business modules still planned |
 | Hooks | `useAttendanceStats` mapping, `usePagination` edge cases |
 | Format utils | Currency paise→₹, dates in IST, relative time |
 | Charts | Renders with empty data without crashing |
@@ -147,36 +178,37 @@ obvious WCAG regressions.
 
 | Variable | Purpose in tests |
 |----------|------------------|
-| `NODE_ENV=test` | Enables test-only behaviour |
-| `JWT_SECRET` | A fixed **test-only** value committed in `.env.test` (never the production secret) |
+| `NODE_ENV=test` | Set by Vitest; enables ephemeral JWT secrets, mock mail and test-only behaviour |
+| `JWT_SECRET` / `JWT_REFRESH_SECRET` | Random ephemeral values in tests; production requires explicit strong secrets |
 | `MONGODB_URI` | Overridden by `mongodb-memory-server` at runtime |
-| `BREVO_TRANSPORT=mock` / `MAIL_MODE=mock` | Mailer returns a fake, no network |
-| `RAZORPAY_MODE=mock` | Razorpay SDK replaced by a fake |
-| `CLOUDINARY_MODE=mock` | Cloudinary replaced by a fake |
-| `OTP_DEV_ECHO=true` | Returns the OTP in the response so automated tests can complete verification |
-| `OTP_DEV_ECHO` must be **false in production** — enforced by a startup assertion. |
+| `MAIL_MODE=mock` | In-memory outbox; no network. Tests read the code/link from `getMockOutbox()` |
+| `BCRYPT_SALT_ROUNDS=4` | Keeps password hashing fast in tests; production requires ≥ 10 |
+| `COOKIE_SECURE=false` | Allows Supertest to exercise cookies over HTTP |
+| `RATE_LIMIT_AUTH_MAX=10000` | Prevents the limiter from interfering with unrelated auth tests; a dedicated test sets its own low limit |
+| `OTP_RESEND_COOLDOWN_SECONDS=10` | Minimum allowed value, fast enough for tests |
+| `OTP_DEV_ECHO=false` | Codes are never returned in API responses, even in tests |
+| Razorpay mocks | `vi.mock` replaces order creation and payment fetch; no network or real credentials |
+| Cloudinary mocks | Planned with its phase |
 
-## 8. CI pipeline (planned)
+## 8. CI pipeline (implemented)
 
-```yaml
-name: CI
-on: [push, pull_request]
-jobs:
-  server:
-    steps: checkout → setup-node(20) → npm ci → npm run lint → npm run typecheck
-            → npm run test:unit -- --coverage → npm run test:integration → npm run build
-  client: checkout → npm ci → lint → typecheck → test → vite build
-  admin:  checkout → npm ci → lint → typecheck → test → vite build
-  security: checkout → gitleaks detect → npm audit --audit-level=high (each workspace)
-```
+`.github/workflows/ci.yml` runs on pushes and pull requests to `main`/`dev`:
+
+- **Verify matrix** for `server`, `client` and `admin`: `npm ci` → lint → type check → test → build.
+- **Format check** at the repo root: `npm ci` → `npm run format:check`.
+- **Secret scan**: gitleaks.
+- **Environment file guard**: fails if a tracked `.env` file is not `.env.example`.
 
 **Merge gates (all must pass):**
 1. ESLint — zero errors (warnings tolerated but capped).
 2. Type check — zero errors.
-3. Unit + integration tests — 100% pass, coverage thresholds met.
+3. Unit + integration tests — all pass.
 4. Production build — succeeds for all three apps.
-5. Secret scan — clean.
-6. `npm audit` — no high/critical vulnerabilities.
+5. Prettier check — clean.
+6. Secret scan — clean.
+
+`npm audit` is currently a manual/local check, not a CI gate. Coverage thresholds are not yet
+enforced.
 
 ## 9. Local commands
 
@@ -195,14 +227,25 @@ Root-level convenience scripts: `npm run install:all`, `npm run dev:server`, `np
 
 ## 10. Manual test checklist (per release)
 
+Automated tests cover auth, catalogue/member, subscription/payment, QR attendance and admin/client
+screens. This list still requires a real configured mail provider, a Razorpay test account and a
+browser/device pass before release.
+
 - [ ] Register → email arrives → OTP works → wrong OTP rejected → expired OTP rejected.
 - [ ] Login with a wrong password shows a generic error; the account locks after 5 attempts.
 - [ ] Refresh token rotation works; reusing an old token logs the session out.
+- [ ] Client login, registration, verification, forgot/reset and account screens work on mobile width.
+- [ ] Admin login rejects non-admin roles; sign-out returns to the login screen.
+- [ ] An admin can attach a member profile only to an eligible verified user, edit profile fields,
+  filter the member list and change member status without changing the linked user's active state.
 - [ ] Razorpay test checkout succeeds → membership activates; failed checkout → stays pending.
 - [ ] Tampering with the payment signature in devtools does **not** activate a membership.
 - [ ] QR code refreshes automatically; a screenshot of an old QR is rejected.
 - [ ] Scanning the same QR twice does not create two attendance rows.
 - [ ] A trainer cannot see another branch's roster (checked directly in the API and the UI).
+- [ ] A member books a free slot as `requested`; the trainer confirms, completes or marks it missed.
+- [ ] Two bookings cannot take the same trainer/member minute; a cancellation frees the slot.
+- [ ] A member cannot edit trainer availability or open another member's training records (API/UI).
 - [ ] A member cannot access another member's records by changing the URL id.
 - [ ] CSV exports open correctly in Excel with no formula injection.
 - [ ] Uploading a non-image file is rejected.

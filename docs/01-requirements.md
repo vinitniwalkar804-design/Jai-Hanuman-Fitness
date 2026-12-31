@@ -131,7 +131,7 @@ operational complexity rather than on microservices or heavy infrastructure.
 - Hardware/turnstile integrations, biometric devices.
 - Payroll, accounting integrations (Tally/Zoho), GST filing.
 - Automated marketing campaigns beyond transactional email + in-app notifications.
-- Real-time video/voice calling (chat is text + image only).
+- Real-time video/voice calling and chat attachments (chat is text only).
 - Offline-first mobile mode.
 
 ## 6. Assumptions to validate with the gym owner

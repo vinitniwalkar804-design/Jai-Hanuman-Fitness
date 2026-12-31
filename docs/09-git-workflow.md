@@ -233,22 +233,23 @@ npm-debug.log*
 
 | Tool | Where | When |
 |------|-------|------|
-| `gitleaks` | GitHub Actions workflow + pre-commit hook | Every push and PR |
+| `gitleaks` | GitHub Actions workflow with full history checkout | Every push and PR |
 | Manual review of the diff | Reviewer | Every PR |
-| `dist/` secret-pattern scan | CI, both SPAs | Every build |
-| `git log -p` history scan | `gitleaks detect --log-opts` | Before each release |
+| Tracked `.env` guard | GitHub Actions workflow | Every push and PR |
+| `dist/` secret-pattern scan | Manual local check, both SPAs | Before each release (not automated in CI) |
 
 A leaked secret is treated as a **security incident**: rotate it immediately, then purge the
 history (`git filter-repo`) — rotation first, cleanup second.
 
 ## 8. CI/CD environment protection
 
-- GitHub **Actions secrets** store `MONGODB_URI`, `JWT_SECRET`, `RAZORPAY_KEY_SECRET`,
-  `BREVO_API_KEY`, `CLOUDINARY_API_SECRET` for the CI environment.
-- Deployment to production uses **GitHub Environments** with required reviewers, so a production
-  deploy is a deliberate, logged act.
-- Vercel and Render are connected to GitHub for automatic deploys from `main`; secret values live
-  only in those platforms, never in GitHub Actions secrets used for building the SPAs.
+- CI runs without production secrets: lint, type-check, tests, builds, formatting, `gitleaks`, and a
+  tracked-`.env` guard.
+- Production secrets live only in Render, Vercel, Atlas, Brevo, and Razorpay dashboards. They are
+  not stored in GitHub Actions secrets.
+- This repository does not deploy from GitHub Actions and has no GitHub Environment approval gate.
+  Vercel/Render Git integrations may be configured separately; the committed branch state is what
+  they build.
 
 ## 9. Release tagging
 

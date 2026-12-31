@@ -1,7 +1,9 @@
 # 08 — Deployment Plan
 
 > **Implementation status: nothing has been deployed.** No account has been created, no environment
-> variable has been set, and no build has been produced. This is the target-state plan.
+> variable has been set, and no hosted build has been produced. Local builds and tests pass, and the
+> repository contains the Vercel SPA configurations. This is the target-state plan plus local
+> readiness runbook; it is not evidence of a live deployment.
 
 ---
 
@@ -36,8 +38,9 @@
 | **Staging** | Pre-release verification | Vercel preview + Render preview/staging service | Atlas `jai_hanuman_fitness_dev` |
 | **Production** | Live | Vercel Production + Render Production | Atlas `jai_hanuman_fitness` |
 
-Each environment has its **own** set of provider credentials (Brevo, Razorpay test keys,
-Cloudinary sub-accounts). Never mix test and live credentials.
+Each environment has its **own** set of provider credentials (Brevo and Razorpay test keys).
+Cloudinary is planned but not implemented in this build, so no Cloudinary credentials are needed.
+Never mix test and live credentials.
 
 ---
 
@@ -45,47 +48,45 @@ Cloudinary sub-accounts). Never mix test and live credentials.
 
 ### 2.1 Project setup
 
-1. Import the Git repository into Vercel.
+1. Import the Git repository into Vercel after the intended source is committed and pushed; Vercel
+   builds the committed Git state, not an uncommitted working tree.
 2. Create **two separate projects** from the same repo:
    - Project A → **Root Directory: `client/`**
    - Project B → **Root Directory: `admin/`**
 3. Framework preset: **Vite**. Build command `npm run build`, output directory `dist`.
-4. Install command: `npm install` (Vercel detects the root-directory package.json).
-5. Add environment variables per project (see §5).
-6. Set the production branch to `main`; previews deploy from other branches automatically.
+4. Install command: `npm ci` (each package has a committed lockfile).
+5. Add environment variables per project before building (see §5); `VITE_*` values are inlined at
+   build time.
+6. Set the production branch to `main`; previews deploy from other branches automatically when that
+   Git integration is enabled.
 
 ### 2.2 SPA routing rewrite
 
-Deep links (e.g. `/membership/plan`, `/admin/members`) must not 404 on refresh. Add
-`vercel.json` in each app root:
-
-```json
-{
-  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
-}
-```
+Deep links (e.g. `/membership/plan`, `/admin/members`) must not 404 on refresh. `client/vercel.json`
+and `admin/vercel.json` are included with the SPA rewrite and baseline security headers. Verify they
+are present in the committed Git state before deploying.
 
 ### 2.3 Vercel configuration items
 
 | Setting | Value |
 |---------|-------|
-| Node version | 20.x (via `engines` in `package.json`) |
+| Node version | 20.19+ / 24 (CI uses 24; `engines` requires >= 20.19.0) |
 | Build command | `npm run build` |
 | Output directory | `dist` |
-| Install command | `npm ci` (needs a lockfile committed) |
-| Environment variables | `VITE_API_BASE_URL`, `VITE_APP_NAME`, `VITE_SOCKET_URL`, `VITE_ENABLE_MOCKS` (false in prod) |
-| Headers | Add security headers in `vercel.json` (HSTS, `X-Frame-Options`, `Referrer-Policy`) |
+| Install command | `npm ci` (each package has a committed lockfile) |
+| Environment variables | `VITE_API_BASE_URL`, `VITE_APP_NAME`, `VITE_SOCKET_URL`, `VITE_SOCKET_PATH`, `VITE_ENABLE_MOCKS` (false in prod) |
+| Headers | Configured in `vercel.json`: HSTS, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` |
 | Regions | Closest to the gym (`ap-south-1` / Mumbai if available) — optional for Vercel static |
 
 ### 2.4 Environment variable exposure warning
 
 Vite inlines `VITE_*` variables **into the JavaScript bundle** at build time. Therefore:
 
-- Only `VITE_API_BASE_URL`, `VITE_SOCKET_URL`, `VITE_APP_NAME`, `VITE_ENABLE_MOCKS` may use the
-  `VITE_` prefix.
+- Only `VITE_API_BASE_URL`, `VITE_SOCKET_URL`, `VITE_SOCKET_PATH`, `VITE_APP_NAME`, and
+  `VITE_ENABLE_MOCKS` may use the `VITE_` prefix.
 - **Never** name a secret `VITE_*`. Any secret accidentally prefixed with `VITE_` becomes
-  publicly visible in the deployed bundle. This is enforced by a CI check that scans the built
-  `dist/` for known secret patterns.
+  publicly visible in the deployed bundle. CI does not currently scan built `dist/` output, so run
+  the local built-asset scan in §6 before release and review every `VITE_*` value manually.
 
 ---
 
@@ -98,10 +99,10 @@ Vite inlines `VITE_*` variables **into the JavaScript bundle** at build time. Th
 | Service type | Web Service |
 | Repo | Same Git repository |
 | Root directory | `server` |
-| Runtime | Node (20.x) |
+| Runtime | Node 20.19+ / 24 (pin the Render Node version; CI uses 24) |
 | Build command | `npm ci && npm run build` |
-| Start command | `npm start` |
-| Health check path | `/api/v1/health` |
+| Start command | `npm start` (`node dist/index.js`) |
+| Health check path | `/api/v1/health` (liveness only; do not use `/health/ready` for restarts) |
 | Instance type | Starter (512 MB) initially; upgrade when memory pressure is observed |
 | Region | Closest to the gym (Singapore / Mumbai) |
 | Auto-deploy | Yes on `main` (production); No / manual for `dev` (staging) |
@@ -110,18 +111,20 @@ Vite inlines `VITE_*` variables **into the JavaScript bundle** at build time. Th
 
 - Render's default web service has **one** instance → Socket.IO works out of the box.
 - The service must **not** sleep or scale to zero instances, otherwise live connections drop.
-- Scaling to multiple instances requires a shared adapter (Redis) — documented as a Phase 3 task.
-- The `health/ready` endpoint should verify the DB connection so Render restarts the service
-  when the DB is unreachable.
+- Scaling to multiple instances requires a shared adapter (Redis) and a shared rate-limit store;
+  neither is implemented, so keep one instance.
+- `/api/v1/health` is the Render liveness check. `/api/v1/health/ready` verifies MongoDB and is for
+  smoke checks/observability; a transient database outage should not trigger container restarts.
 
 ### 3.3 Graceful shutdown
 
-`server/src/index.ts` must handle `SIGTERM`/`SIGINT`:
+`server/src/index.ts` handles `SIGTERM`/`SIGINT`:
 
-1. Stop accepting new HTTP connections.
-2. Disconnect Socket.IO clients with a reason.
-3. Close the Mongoose connection.
-4. Exit 0 within 10 seconds (Render's kill window).
+1. Socket.IO `close()` stops the attached HTTP server and disconnects clients.
+2. The Mongoose connection is closed.
+3. A 10-second force-exit timer guards Render's kill window.
+
+A custom Socket.IO shutdown reason is not implemented in this build.
 
 ### 3.4 Atlas connectivity
 
@@ -139,11 +142,12 @@ This is an explicit risk item — see `13-risks-and-open-questions.md` (R-09).
 
 ### 3.5 Deployment order (to avoid a broken client)
 
-1. Deploy `server/` (backward-compatible API only).
-2. Run smoke tests against the production API health + a public endpoint.
-3. Deploy `admin/`.
-4. Deploy `client/`.
-5. Trigger a data migration/sync job if required.
+1. Confirm the intended source is committed and pushed to the deployment branch.
+2. Deploy `server/` (backward-compatible API only).
+3. Run smoke tests against the production API health + a public endpoint.
+4. Deploy `admin/`.
+5. Deploy `client/`.
+6. Trigger a data migration/sync job if required.
 
 ---
 
@@ -170,21 +174,26 @@ Full variable reference: `10-environment.md`. Summary of where each is configure
 |----------|--------------------|--------------------|--------------------|
 | `NODE_ENV` | ✅ `production` | n/a (Vite) | n/a |
 | `PORT` | ✅ Render-assigned | ❌ | ❌ |
+| `TRUST_PROXY` | ✅ `1` | ❌ | ❌ |
 | `MONGODB_URI` | ✅ secret | ❌ | ❌ |
 | `JWT_SECRET` / `JWT_REFRESH_SECRET` | ✅ secret | ❌ | ❌ |
+| `OTP_HASH_SECRET` | ✅ secret, distinct from JWT secrets | ❌ | ❌ |
 | `JWT_EXPIRES_IN` / `JWT_REFRESH_EXPIRES_IN` | ✅ | ❌ | ❌ |
-| `CORS_ORIGINS` | ✅ secret (includes both Vercel domains) | ❌ | ❌ |
-| `BREVO_API_KEY` / `BREVO_SMTP_*` | ✅ secret | ❌ | ❌ |
-| `MAIL_FROM` | ✅ | ❌ | ❌ |
-| `RAZORPAY_KEY_ID` | ✅ | ❌ | ❌ |
+| `CORS_ORIGINS` | ✅ exact HTTPS origins (both Vercel domains) | ❌ | ❌ |
+| `COOKIE_SECURE` / `COOKIE_SAME_SITE` | ✅ `true` / `none` for cross-site Vercel ↔ Render | ❌ | ❌ |
+| `BREVO_API_KEY` | ✅ secret | ❌ | ❌ |
+| `BREVO_API_URL` | ✅ HTTPS Brevo endpoint | ❌ | ❌ |
+| `MAIL_FROM_EMAIL` / `MAIL_FROM_NAME` | ✅ verified sender | ❌ | ❌ |
+| `PASSWORD_RESET_URL_BASE` | ✅ HTTPS client URL | ❌ | ❌ |
+| `RAZORPAY_MODE` | ✅ `test` | ❌ | ❌ |
+| `RAZORPAY_KEY_ID` | ✅ test key id | ❌ | ❌ |
 | `RAZORPAY_KEY_SECRET` | ✅ secret | ❌ | ❌ |
 | `RAZORPAY_WEBHOOK_SECRET` | ✅ secret | ❌ | ❌ |
-| `CLOUDINARY_CLOUD_NAME` | ✅ | ❌ | ❌ |
-| `CLOUDINARY_API_KEY` | ✅ | ❌ | ❌ |
-| `CLOUDINARY_API_SECRET` | ✅ secret | ❌ | ❌ |
+| `CLOUDINARY_*` | ❌ not read by this build | ❌ | ❌ |
 | `OTP_DEV_ECHO` | ✅ `false` | ❌ | ❌ |
 | `VITE_API_BASE_URL` | ❌ | ✅ | ✅ |
 | `VITE_SOCKET_URL` | ❌ | ✅ | ✅ |
+| `VITE_SOCKET_PATH` | ❌ | ✅ `/socket.io` | ✅ `/socket.io` |
 | `VITE_APP_NAME` | ❌ | ✅ `Jai Hanuman Fitness` | ✅ `Jai Hanuman Fitness Admin` |
 | `VITE_ENABLE_MOCKS` | ❌ | ✅ `false` | ✅ `false` |
 
@@ -196,18 +205,21 @@ response. This avoids an extra public configuration surface.
 
 ## 6. Release process
 
-1. Work on a `feature/*` branch → PR → `dev`.
-2. `dev` auto-deploys to **staging** (Vercel preview + Render staging service).
+1. Work on a `feature/*` branch → PR → `dev`; CI must pass before merge.
+2. If Vercel/Render Git integrations are enabled, `dev` deploys to staging; otherwise deploy staging
+   manually from the committed `dev` state.
 3. Run the manual test checklist (`07-testing.md` §10) against staging.
-4. Once verified, open a PR `dev` → `main`.
-5. `main` triggers the production deploy (Vercel + Render).
-6. Post-deploy smoke test:
+4. Once verified, open a PR `dev` → `main` and let CI pass.
+5. Deploy the committed `main` state to production (Vercel + Render). CI does not deploy.
+6. Before a hosted release, rebuild locally with production-shaped public env values and scan the
+   built assets for localhost URLs and secret-like strings.
+7. Post-deploy smoke test:
    - `GET /api/v1/health` → `200`
    - `GET /api/v1/health/ready` → `200` (DB reachable)
    - `GET /api/v1/plans` → `200` with data
-   - Load the public site and the admin site
+   - Load the public site and the admin site, including a deep-link refresh
    - Perform a **Razorpay test-mode** payment end-to-end
-7. Tag the release: `git tag -a v1.0.0 -m "..."` and push the tag.
+8. Tag the release: `git tag -a v1.0.0 -m "..."` and push the tag.
 
 ## 7. Rollback
 
@@ -222,7 +234,7 @@ response. This avoids an extra public configuration surface.
 
 | Signal | Tool |
 |--------|------|
-| API logs | Render log stream (structured JSON via pino) |
+| API logs | Render log stream (console logging; no structured logger is configured in this build) |
 | Frontend errors | Planned: Sentry or a lightweight console-capture hook (evaluate in Phase 2) |
 | DB health | Atlas monitoring + the `health/ready` endpoint |
 | Uptime | Planned: an external uptime monitor hitting `/api/v1/health` every minute |
@@ -232,12 +244,16 @@ response. This avoids an extra public configuration surface.
 
 - [ ] All environment variables set in every target environment (verify against `10-environment.md`).
 - [ ] `JWT_SECRET` differs from every other environment and is ≥ 32 bytes of entropy.
-- [ ] `CORS_ORIGINS` contains only the real front-end domains — no wildcard.
+- [ ] `CORS_ORIGINS` contains only the real HTTPS front-end origins — no wildcard or localhost.
+- [ ] `TRUST_PROXY=1`, `COOKIE_SECURE=true`, and cross-site `COOKIE_SAME_SITE=none` are set.
+- [ ] `PASSWORD_RESET_URL_BASE` points to the real HTTPS client domain.
 - [ ] `OTP_DEV_ECHO=false` in production (asserted at server startup).
+- [ ] `OTP_HASH_SECRET` is distinct from the JWT secrets.
 - [ ] `NODE_ENV=production` in production.
 - [ ] Razorpay is in **test mode** — live keys are not present in any deployed environment.
+- [ ] Razorpay webhook URL is `https://<api-domain>/api/v1/webhooks/razorpay` with events
+      `payment.captured`, `order.paid`, and `payment.failed`; refund events are not processed.
 - [ ] Brevo sender/domain verified.
-- [ ] Cloudinary upload preset restricted (signed uploads only, folder quotas set).
 - [ ] Atlas IP access list configured; strong DB credentials rotated from any default.
 - [ ] Atlas backups enabled (paid tier) and a restore has been tested.
 - [ ] `X-Request-Id` propagation works end-to-end.

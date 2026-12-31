@@ -1,6 +1,6 @@
 # Jai Hanuman Fitness — Documentation Index
 
-Status: **Phase 0 complete — repository and tooling foundation. No business features are implemented.**
+Status: **Phases 0-9 delivered locally; Phase 10 final QA completed locally; nothing deployed.** The platform includes the repository/tooling foundation, database/auth stack, catalogue/member profiles, subscription lifecycle with Razorpay test-mode checkout/reconciliation, QR attendance, trainer scheduling and chat/notifications, plus admin Reports & Analytics with CSV exports. Phase 10 hardened billing auth, socket/session expiry sync, signed webhook idempotency, training session concurrency, trainer-booking buffers, attendance statistics bounds, IST correction times and admin pagination. Refunds, invoices, Cloudinary uploads, `/users` management and broader trainer branch-scoped console access are not implemented. Deployment configs are prepared in `client/vercel.json`, `admin/vercel.json`, and `docs/08-deployment.md`, but no hosted build or smoke test has been performed.
 
 This directory holds all planning, requirements, architecture, data-model, API, security,
 testing, and deployment documentation for the Jai Hanuman Fitness platform.
@@ -33,19 +33,39 @@ testing, and deployment documentation for the Jai Hanuman Fitness platform.
 
 - **Status labels:** `PLANNED` → `IN PROGRESS` → `IMPLEMENTED` → `VERIFIED`.
   A feature may only be marked `VERIFIED` when it has been implemented **and** exercised by an
-  automated test that passes in CI. At present only the scaffold health route and landing pages
-  are verified.
+  automated test that passes in CI. At present health/readiness, the database foundation, the
+  initial models, the core `/auth` flows, role enforcement, request IDs, request sanitisation,
+  bounded route-specific auth and attendance rate limits, auth/catalogue/member/subscription/payment/
+  attendance audit events, the client/admin auth session modules, the auth screens/guards, admin
+  catalogue/member pages, public plan pricing, subscription lifecycle, Razorpay test-mode payment
+  verification/webhooks and the member QR/check-in and staff scanner/roster flows are covered by
+  automated tests.
 - **Environment variables** are referenced by `UPPER_SNAKE_CASE` name only. Real values live in
   untracked `.env` files (local) and platform secret stores (hosted). See `10-environment.md`.
 - **Module IDs** (`PUB-*`, `MEM-*`, `ADM-*`, `API-*`, `DB-*`) are stable references used across
   the inventory, roadmap, and API docs.
 
-## Current repository state (as of Phase 0 completion)
+## Current repository state (after Phase 10 final QA)
 
 - Working directory: `V:\Jai-Hanuman-Fitness` (root of the project).
-- Three independent packages: `client/`, `admin/`, `server/`, each verified by lint, type-check,
-  test and build.
+- Three independent packages: `client/`, `admin/`, `server/`.
 - TypeScript is used in all three packages (Q-09 resolved).
-- Only scaffold features exist: `GET /api/v1/health` and a landing page per SPA. No authentication,
-  database models, payments, attendance or chat.
+- Foundation, database and authentication are implemented: health/readiness routes, the MongoDB
+  connection lifecycle, `User` + auth security models and the initial domain models, email
+  verification, login/lockout, refresh rotation/reuse detection, password reset, role
+  authorization, request IDs, request sanitisation, bounded route-specific auth rate limiting and
+  auth audit events.
+- Admin branch, membership-plan, trainer-profile, member-profile, subscription and payment
+  reconciliation management are implemented with audit events and tests. The client includes auth
+  screens, a protected account page, live plan pricing, checkout and billing history; the admin
+  console includes a subscription lifecycle page and a payments/reconciliation page. A capture that
+  cannot be safely applied is recorded as `reconciliation_required` rather than lost, and resolved
+  through an idempotent admin workflow. The client has an attendance QR/history page with self
+  check-in/check-out; the admin console has attendance roster, manual check-in, scanner, correction
+  and filter flows. Trainer scheduling, text chat, notifications and admin Reports & Analytics are
+  implemented. Phase 10 also added admin payments/subscriptions pagination, scoped table headers,
+  IST attendance correction fields, reschedule input validation and regression coverage for billing
+  auth, socket/session expiry and signed webhook replay. Refunds, invoices, Cloudinary uploads,
+  `/users` management and broader trainer branch scoping are not implemented.
+
 - Git repository initialized with `main` and `dev` branches.

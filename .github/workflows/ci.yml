@@ -35,6 +35,13 @@ jobs:
           cache: npm
           cache-dependency-path: ${{ matrix.app }}/package-lock.json
 
+      - name: Restore MongoDB test binary
+        if: matrix.app == 'server'
+        uses: actions/cache@v4
+        with:
+          path: server/.cache/mongodb-binaries
+          key: mongodb-memory-server-${{ runner.os }}-8.2.6
+
       - name: Install dependencies
         run: npm ci
 
@@ -49,6 +56,26 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  format:
+    name: Format check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check formatting
+        run: npm run format:check
 
   secret-scan:
     name: Secret scan

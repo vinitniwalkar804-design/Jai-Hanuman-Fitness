@@ -3,9 +3,19 @@
 A gym management platform with a public website, a member dashboard, and an administrator/trainer
 back office, backed by a REST API and a realtime chat server.
 
-> **Current status: Phase 0 - repository and tooling foundation.**
-> The three packages are scaffolded and verified to lint, type-check, test and build. No business
-> features, authentication, database models, payments, attendance or chat are implemented yet.
+> **Current status: Phases 0-5 delivered, plus trainer management, scheduling, chat and
+> notifications.** The server has
+> the MongoDB lifecycle, liveness/readiness endpoints, email/password authentication, role
+> authorization, request hardening, catalogue/member APIs, subscription lifecycle, payment
+> verification/webhooks, attendance/QR check-in and the authenticated `/api/v1/training` module
+> (trainer directory, availability/slots, assignments and session booking). The client includes
+> auth screens, a protected account page, live membership-plan pricing, checkout and billing
+> history, the attendance QR/history screen and member/trainer training pages; the admin app
+> includes role-gated login plus branch, plan, trainer, member, subscription, attendance
+> roster/scanner, trainer availability/assignment/schedule management, a notification centre and an
+> admin-only Reports & Analytics dashboard with CSV exports. Member/trainer chat is text-based and
+> restricted to current assignments. Refunds, invoices, `/users` management and broader trainer
+> branch-scoped console access are not implemented yet.
 
 ## Repository layout
 
@@ -87,6 +97,6 @@ Weekly progress pushes happen on Friday; reviews happen on Saturday. See `docs/0
 All planning and engineering documents live in `docs/`. Start with:
 
 - `docs/02-architecture.md` - target architecture and stack decisions
-- `docs/03-database.md` - planned MongoDB models
-- `docs/04-api.md` - planned API modules and authorization
+- `docs/03-database.md` - MongoDB models, relationships and indexes
+- `docs/04-api.md` - API modules, endpoints and authorization
 - `docs/12-roadmap.md` - implementation phases and exit criteria
